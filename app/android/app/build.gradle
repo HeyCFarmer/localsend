@@ -22,6 +22,106 @@ if (flutterVersionName == null) {
     flutterVersionName = '1.0'
 }
 
+// ============================================================================
+// 发布签名配置
+//
+// 来源优先级：`MEGLOBAL_*` 环境变量 > local.properties 的 `meglobal.*`
+//               > 本项目原有的 key.properties（仅在 meglobal.* 不完整时回退）
+//
+//   meglobal.storeFile     密钥库路径（相对路径按**工程根目录**解析，也接受绝对路径）
+//   meglobal.storePassword 密钥库口令
+//   meglobal.keyAlias      密钥别名
+//   meglobal.keyPassword   密钥口令（缺省时与 storePassword 相同）
+//
+// 秘密只允许出现在 local.properties / key.properties（均已 gitignore）和环境变量里：
+// 构建脚本不打印口令，报错也只报路径不报值。
+// ============================================================================
+def signingProps = new Properties()
+def signingPropsFile = rootProject.file('local.properties')
+if (signingPropsFile.exists()) {
+    signingPropsFile.withReader('UTF-8') { signingProps.load(it) }
+}
+
+def signingProp = { String name, String env ->
+    def v = System.getenv(env) ?: signingProps.getProperty(name)
+    return (v == null || v.trim().isEmpty()) ? null : v
+}
+
+def meglobalStoreFilePath = signingProp('meglobal.storeFile', 'MEGLOBAL_STORE_FILE')
+def meglobalStorePassword = signingProp('meglobal.storePassword', 'MEGLOBAL_STORE_PASSWORD')
+def meglobalKeyAlias = signingProp('meglobal.keyAlias', 'MEGLOBAL_KEY_ALIAS')
+def meglobalKeyPassword = signingProp('meglobal.keyPassword', 'MEGLOBAL_KEY_PASSWORD')
+
+// 旧配置：本项目原有的 key.properties
+def legacyProps = new Properties()
+def legacyPropsFile = rootProject.file('key.properties')
+if (legacyPropsFile.exists()) {
+    legacyProps.load(new FileInputStream(legacyPropsFile))
+}
+
+def useLegacySigning = false
+def signStoreFilePath = meglobalStoreFilePath
+def signStorePassword = meglobalStorePassword
+def signKeyAlias = meglobalKeyAlias
+def signKeyPassword = meglobalKeyPassword
+if (!(meglobalStoreFilePath && meglobalStorePassword && meglobalKeyAlias)) {
+    if (legacyProps['storeFile'] && legacyProps['storePassword'] && legacyProps['keyAlias']) {
+        useLegacySigning = true
+        signStoreFilePath = legacyProps['storeFile']
+        signStorePassword = legacyProps['storePassword']
+        signKeyAlias = legacyProps['keyAlias']
+        signKeyPassword = legacyProps['keyPassword']
+        logger.warn('LocalSend: meglobal.* 签名配置不完整，已回退到 key.properties。')
+    }
+}
+
+def missingSigningProps = []
+if (signStoreFilePath == null) missingSigningProps << 'meglobal.storeFile'
+if (signStorePassword == null) missingSigningProps << 'meglobal.storePassword'
+if (signKeyAlias == null) missingSigningProps << 'meglobal.keyAlias'
+
+// 相对路径按工程根目录解析；绝对路径原样使用
+def resolveStoreFileByRoot = { String p ->
+    if (p == null) return null
+    def f = new File(p)
+    return f.isAbsolute() ? f : rootProject.file(p)
+}
+
+/** 校验密钥库：口令对不对、别名在不在。返回错误原因；没问题返回 null。 */
+def verifySigningKeystore = { File storeFile, String storePassword, String keyAlias ->
+    def store = null
+    def lastError = null
+    // 有些工具生成的是 PKCS12，两种实现都试一遍
+    for (def type : ['JKS', java.security.KeyStore.defaultType]) {
+        try {
+            // 注意：必须**先加载成功**再赋给 store。
+            // 否则口令错时会留下一个"已创建但未初始化"的 KeyStore，
+            // 后面 containsAlias() 会抛 "Uninitialized keystore"。
+            def candidate = java.security.KeyStore.getInstance(type)
+            storeFile.withInputStream { candidate.load(it, storePassword.toCharArray()) }
+            store = candidate
+            break
+        } catch (Throwable e) {
+            lastError = e
+        }
+    }
+    if (store == null) {
+        return "无法打开签名密钥库 ${storeFile.absolutePath}：请检查 meglobal.storePassword 是否正确。" +
+                "（原始错误：${lastError?.message ?: lastError?.getClass()?.simpleName}）"
+    }
+    if (!store.containsAlias(keyAlias)) {
+        def existing = store.aliases().toList().sort()
+        return "签名密钥库 ${storeFile.absolutePath} 里没有别名 '${keyAlias}'。" +
+                "现有别名：${existing.isEmpty() ? '（空）' : existing.join(', ')}。"
+    }
+    return null
+}
+
+/** 签名配置的问题（null = 没问题）。不在配置阶段抛异常 —— 那会连 debug 构建都挂掉。 */
+def signingProblem = null
+/** 签名配置是否真的配好了（可用的密钥库 + 口令 + 别名）。 */
+def signingConfigured = false
+
 android {
     namespace "org.localsend.localsend_app"
     compileSdkVersion 36
@@ -52,22 +152,39 @@ android {
 
     signingConfigs {
         release {
-            def keystoreProperties = new Properties()
-            def keystorePropertiesFile = rootProject.file('key.properties')
-            if (keystorePropertiesFile.exists()) {
-                keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+            // 只有签名配置真的可用时才填（否则 AGP 会报
+            // "SigningConfig release is missing required property storeFile"）。
+            if (signStoreFilePath != null && signStorePassword != null && signKeyAlias != null) {
+                // key.properties 的 storeFile 原本相对**模块目录**解析，保持不变；
+                // meglobal.storeFile 统一相对**工程根目录**解析。
+                def resolvedStoreFile = useLegacySigning ? file(signStoreFilePath) : resolveStoreFileByRoot(signStoreFilePath)
+                if (!resolvedStoreFile.exists()) {
+                    signingProblem =
+                            "签名密钥库不存在：${resolvedStoreFile.absolutePath}" +
+                                    "（meglobal.storeFile=${signStoreFilePath}）。" +
+                                    "相对路径按工程根目录解析，请确认文件确实存在。"
+                } else {
+                    def problem = verifySigningKeystore(resolvedStoreFile, signStorePassword, signKeyAlias)
+                    if (problem != null) {
+                        signingProblem = problem
+                    } else {
+                        storeFile resolvedStoreFile
+                        storePassword signStorePassword
+                        keyAlias signKeyAlias
+                        keyPassword signKeyPassword ?: signStorePassword
+                        signingConfigured = true
+                    }
+                }
             }
-
-            keyAlias keystoreProperties['keyAlias']
-            keyPassword keystoreProperties['keyPassword']
-            storeFile keystoreProperties['storeFile'] ? file(keystoreProperties['storeFile']) : null
-            storePassword keystoreProperties['storePassword']
         }
     }
 
     buildTypes {
         release {
-            signingConfig signingConfigs.release
+            // 只有签名配置真的可用时才指派；否则 release 保持未签名（并由警告提示）
+            if (signingConfigured) {
+                signingConfig signingConfigs.release
+            }
         }
         debug {
             applicationIdSuffix ".debug"
@@ -96,6 +213,35 @@ android.applicationVariants.all { variant ->
         def abiVersionCode = project.ext.abiCodes.get(output.getFilter(OutputFile.ABI))
         if (abiVersionCode != null) {
             output.versionCodeOverride = variant.versionCode * 10 + abiVersionCode
+        }
+    }
+}
+
+// ============================================================================
+// 签名配置有问题时，**只让 release 变体失败**（debug 构建不该被拖下水）。
+//
+// 配置完全没给时只警告，release 产出未签名 APK；配置**给了但有问题**则必须失败，
+// 否则会静默产出未签名的 release APK。
+// ============================================================================
+if (signingProblem == null && missingSigningProps.size() in 1..2) {
+    signingProblem =
+            "发布签名配置不完整，缺少 ${missingSigningProps.join(', ')}。" +
+                    "请在 local.properties 或环境变量里补齐（local.properties 已被 .gitignore 忽略）。"
+}
+if (signingProblem == null && missingSigningProps.size() == 3) {
+    logger.warn(
+            'LocalSend: 未找到发布签名配置（local.properties 的 meglobal.* 或 MEGLOBAL_* 环境变量），' +
+                    'release 变体将产出**未签名**的 APK，不能直接分发。')
+}
+
+androidComponents {
+    onVariants(selector().withBuildType('release')) { variant ->
+        def problem = signingProblem
+        if (problem != null) {
+            def suffix = variant.name.replaceFirst { it.toUpperCase() }
+            tasks.matching { it.name == "package$suffix" }.configureEach {
+                doFirst { throw new GradleException(problem) }
+            }
         }
     }
 }
