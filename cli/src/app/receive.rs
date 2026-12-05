@@ -158,13 +158,23 @@ impl App {
     pub(super) fn handle_server_event(&mut self, event: ServerEventV2) {
         match event {
             ServerEventV2::Register { ip, info } => {
-                self.device_confirmed(ip.to_string(), info);
+                // Only a proven registration may enter the store: while a web
+                // page is served, the server runs without TLS (see
+                // `restart_server`), so the fingerprint in the registration is
+                // only self-reported and a claim could rename a known device
+                // or attach a channel to it. With TLS, core rejects a
+                // registration whose claim does not match the client
+                // certificate, so the identity is proven.
+                if self.web.is_none() {
+                    self.device_confirmed(ip.to_string(), info);
+                }
             }
             ServerEventV2::PrepareUpload {
                 session_id,
                 ip,
                 info,
                 sender_fingerprint,
+                pin_verified: _,
                 files,
                 decision_tx,
             } => {

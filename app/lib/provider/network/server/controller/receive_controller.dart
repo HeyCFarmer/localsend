@@ -88,7 +88,10 @@ class ReceiveController {
     // self-reported one). It is null for an anonymous sender (e.g. a browser on the
     // receive-via-link page), which must never be treated as a favorite.
     final senderFingerprint = event.senderFingerprint;
-    final senderFavorite = senderFingerprint == null
+    // Use the shared helper: it refuses a sender without a fingerprint, so an
+    // anonymous sender (e.g. a browser on the receive-via-link page) can never
+    // be treated as a favourite.
+    final senderFavorite = (senderFingerprint == null || senderFingerprint.isEmpty)
         ? null
         : server.ref.read(favoritesProvider).firstWhereOrNull((e) => e.fingerprint == senderFingerprint);
 
@@ -135,8 +138,14 @@ class ReceiveController {
     if (quickSaveFromFavorites && senderFavorite != null) {
       quickSave = true;
     }
-    if (server.getState().webUpload && settings.receiveViaLinkAutoAccept && server.getState().session?.isMessageRequest != true) {
-      // The upload page (receive via link) is being served and requests should be accepted automatically.
+    if (server.getState().webUpload &&
+        settings.receiveViaLinkAutoAccept &&
+        server.getState().session?.isMessageRequest != true &&
+        event.pinVerified) {
+      // The upload page (receive via link) is being served and the request
+      // presented the PIN that was handed out with the shared link, so it is
+      // the browser the user invited. A request that merely reached the port
+      // does not present the PIN and is therefore not accepted automatically.
       quickSave = true;
     }
 

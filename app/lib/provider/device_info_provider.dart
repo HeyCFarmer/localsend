@@ -33,7 +33,10 @@ final deviceFullInfoProvider = ViewProvider((ref) {
   final networkInfo = ref.watch(localIpProvider);
   final serverState = ref.watch(serverProvider);
   final rawInfo = ref.watch(deviceInfoProvider);
-  final securityContext = ref.read(securityProvider);
+  // Watch, not read: the fingerprint that is claimed has to follow the
+  // certificate the device presents, otherwise a peer rejects the request
+  // with "Fingerprint does not match the client certificate".
+  final securityContext = ref.watch(securityProvider);
   return Device(
     signalingId: null,
     ip: networkInfo.localIps.firstOrNull ?? '-',

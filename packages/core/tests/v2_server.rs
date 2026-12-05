@@ -139,6 +139,7 @@ async fn start_test_server_with_verification(
         },
         None,
         Some(ServerConfigV2 {
+            interface_filter: None,
             pin,
             verify_checksums,
             event_tx,
@@ -1040,6 +1041,7 @@ async fn test_prepare_upload_aborted_by_sender_disconnect() {
         },
         None,
         Some(ServerConfigV2 {
+            interface_filter: None,
             pin: None,
             verify_checksums: true,
             event_tx,
@@ -1142,6 +1144,7 @@ async fn test_prepare_upload_cancelled_by_session_less_cancel() {
         },
         None,
         Some(ServerConfigV2 {
+            interface_filter: None,
             pin: None,
             verify_checksums: true,
             event_tx,
@@ -1277,6 +1280,7 @@ async fn test_prepare_upload_aborted_by_sender_disconnect_tls() {
         },
         None,
         Some(ServerConfigV2 {
+            interface_filter: None,
             pin: None,
             verify_checksums: true,
             event_tx,
@@ -1398,6 +1402,7 @@ async fn test_prepare_upload_normalizes_file_names_to_nfc() {
         },
         None,
         Some(ServerConfigV2 {
+            interface_filter: None,
             pin: None,
             verify_checksums: true,
             event_tx,

@@ -63,7 +63,10 @@ pub async fn sha256_file_content(
         FileContent::Fd(fd) => {
             use std::os::fd::FromRawFd;
 
-            tracing::info!("Hashing file content from file descriptor: {fd}");
+            tracing::info!("Hashing file content from file descriptor: {}", fd.raw());
+            // The ownership of the descriptor moves to the `File`, so the
+            // wrapper must not close it anymore.
+            let fd = fd.into_raw();
             // SAFETY: the descriptor is owned by this call; wrapping it in a File
             // transfers that ownership so it is closed once hashing finishes.
             let std_file = unsafe { std::fs::File::from_raw_fd(fd) };

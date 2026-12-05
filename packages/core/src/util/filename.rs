@@ -21,6 +21,23 @@ const RESERVED_WINDOWS_NAMES: &[&str] = &[
 /// Maximum file name length in bytes, the limit on ext4, APFS and HFS+.
 const MAX_LEN: usize = 255;
 
+/// Whether the character is invisible and can make a rendered name differ from
+/// the stored bytes: bidi overrides and isolates, zero-width characters, the
+/// byte-order mark, the soft hyphen and the tag characters.
+fn is_invisible_format(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x061C | 0x180E
+        | 0x200B..=0x200F
+        | 0x202A..=0x202E
+        | 0x2060..=0x2064
+        | 0x2066..=0x206F
+        | 0xFEFF
+        | 0xFFF9..=0xFFFB
+        | 0xE0001
+        | 0xE0020..=0xE007F
+    )
+}
+
 /// The naming rules to apply, selected by target filesystem rather than by OS
 /// so that callers can sanitize for a destination that is not the local one
 /// (a SAF tree on external FAT storage, for instance).
@@ -67,7 +84,7 @@ impl Rules {
     }
 
     fn is_illegal_char(self, c: char) -> bool {
-        if c.is_control() {
+        if c.is_control() || is_invisible_format(c) {
             return true;
         }
         match self {

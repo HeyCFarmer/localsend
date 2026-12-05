@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:localsend_app/config/theme.dart';
@@ -38,6 +40,12 @@ class WebSharePage extends StatefulWidget {
   State<WebSharePage> createState() => _WebSharePageState();
 }
 
+/// A random PIN for a share that does not have one yet.
+String _generatePin() {
+  final random = Random.secure();
+  return List.generate(6, (_) => random.nextInt(10)).join();
+}
+
 class _WebSharePageState extends State<WebSharePage> with Refena {
   _ServerState _stateEnum = _ServerState.initializing;
   bool _encrypted = false;
@@ -67,7 +75,10 @@ class _WebSharePageState extends State<WebSharePage> with Refena {
       // The pin of a previous web share session is kept;
       // receive mode initially uses the receive pin from settings.
       final previousWeb = ref.read(serverProvider)?.web;
-      final webPin = previousWeb != null ? previousWeb.pin : (files == null ? settings.receivePin : null);
+      // The upload share always carries a PIN: it is the credential that
+      // distinguishes the browser the user invited from any other peer that
+      // reaches the port, and it is what the shared link carries.
+      final webPin = previousWeb != null ? previousWeb.pin : (files == null ? (settings.receivePin ?? _generatePin()) : null);
 
       if (files != null) {
         // The auto accept setting of a previous web download state is kept.
@@ -202,13 +213,13 @@ class _WebSharePageState extends State<WebSharePage> with Refena {
                             child: Row(
                               children: [
                                 SelectableText(
-                                  url,
+                                  urlWithPin,
                                   style: Theme.of(context).textTheme.bodyMedium,
                                 ),
                                 const SizedBox(width: 5),
                                 InkWell(
                                   onTap: () async {
-                                    await Clipboard.setData(ClipboardData(text: url));
+                                    await Clipboard.setData(ClipboardData(text: urlWithPin));
                                     if (context.mounted && checkPlatformIsDesktop()) {
                                       context.showSnackBar(t.general.copiedToClipboard);
                                     }

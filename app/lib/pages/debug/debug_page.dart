@@ -83,7 +83,30 @@ class DebugPage extends StatelessWidget {
                   child: const Text('Refena Tracing'),
                 ),
               FilledButton(
-                onPressed: () async => await context.ref.read(persistenceProvider).clear(),
+                onPressed: () async {
+                  final persistence = context.ref.read(persistenceProvider);
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      title: const Text('Clear settings?'),
+                      content: const Text(
+                        'This deletes the stored device identity, the show token, the receive PIN and all favourites.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(false),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.of(context).pop(true),
+                          child: const Text('Clear'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed != true) return;
+                  await persistence.clear();
+                },
                 child: const Text('Clear settings'),
               ),
             ],

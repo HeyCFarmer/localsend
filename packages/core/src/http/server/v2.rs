@@ -61,6 +61,13 @@ pub enum ServerEventV2 {
         /// otherwise. Without one, `info` is self-reported.
         info: RegisterDtoV2,
 
+        /// Whether the request presented the PIN that this server requires.
+        ///
+        /// `false` when no PIN was configured. A request that presents a wrong
+        /// PIN is rejected before it reaches the application, so the
+        /// application only sees `true` or the case where no PIN was required.
+        pin_verified: bool,
+
         /// The fingerprint identifying the sender. Use this instead of
         /// `info.fingerprint`, which is self-reported.
         ///
@@ -243,13 +250,11 @@ pub(crate) async fn prepare_upload(
     let v2 = require_v2(&state)?;
     let query = parse_query(req.uri().query());
 
-    check_pin(
-        v2.pin.as_deref(),
-        &v2.pin_attempts,
-        &query,
-        client_info.ip.ip,
-    )
-    .await?;
+    // Whether the request presented the PIN this server requires. The
+    // application uses it to tell a request that was authorized for a shared
+    // link apart from one that merely reached the port.
+    let pin_verified =
+        check_pin(v2.pin.as_deref(), &v2.pin_attempts, &query, client_info.ip).await?;
 
     let mut payload = req
         .into_body()
@@ -309,6 +314,7 @@ pub(crate) async fn prepare_upload(
         ip: client_info.ip,
         info: payload.info,
         sender_fingerprint,
+        pin_verified,
         files: payload.files.clone(),
         decision_tx,
     };

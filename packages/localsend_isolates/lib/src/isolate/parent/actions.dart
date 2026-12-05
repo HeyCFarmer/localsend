@@ -364,11 +364,17 @@ class IsolateHttpServerStartAction extends ReduxActionWithResult<IsolateControll
   /// application instance request this one to show itself. `null` disables it.
   final String? showToken;
 
+  /// The network interfaces the server is allowed to accept connections on.
+  final List<String>? networkWhitelist;
+  final List<String>? networkBlacklist;
+
   IsolateHttpServerStartAction({
     required this.pin,
     required this.verifyChecksums,
     required this.web,
     required this.showToken,
+    required this.networkWhitelist,
+    required this.networkBlacklist,
   });
 
   @override
@@ -386,6 +392,8 @@ class IsolateHttpServerStartAction extends ReduxActionWithResult<IsolateControll
           verifyChecksums: verifyChecksums,
           web: web,
           showToken: showToken,
+          networkWhitelist: networkWhitelist,
+          networkBlacklist: networkBlacklist,
         ),
       ),
     );

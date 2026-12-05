@@ -44,11 +44,20 @@ class HttpServerStartTask implements BaseHttpServerTask {
   /// application instance request this one to show itself. `null` disables it.
   final String? showToken;
 
+  /// The network interfaces the server is allowed to accept connections on.
+  ///
+  /// A connection that arrives on an excluded interface is refused, so an
+  /// excluded network is not reachable on the server port either.
+  final List<String>? networkWhitelist;
+  final List<String>? networkBlacklist;
+
   HttpServerStartTask({
     required this.pin,
     required this.verifyChecksums,
     required this.web,
     required this.showToken,
+    required this.networkWhitelist,
+    required this.networkBlacklist,
   });
 }
 
@@ -207,6 +216,12 @@ class HttpServerPrepareUploadEvent extends HttpServerEvent {
   /// not be treated as a known device.
   final String? senderFingerprint;
 
+  /// Whether the request presented the PIN that the server requires.
+  ///
+  /// `false` when no PIN was configured. It tells an application that is
+  /// serving a shared link apart from a request that merely reached the port.
+  final bool pinVerified;
+
   final Map<String, FileDto> files;
 
   HttpServerPrepareUploadEvent({
@@ -214,6 +229,7 @@ class HttpServerPrepareUploadEvent extends HttpServerEvent {
     required this.ip,
     required this.info,
     required this.senderFingerprint,
+    required this.pinVerified,
     required this.files,
   });
 }
@@ -427,6 +443,8 @@ Future<void> setupHttpServerIsolate(
                   verifyChecksums: startTask.verifyChecksums,
                   web: startTask.web,
                   showToken: startTask.showToken,
+                  networkWhitelist: startTask.networkWhitelist,
+                  networkBlacklist: startTask.networkBlacklist,
                 );
           } catch (e) {
             // Starting failed (e.g. the port is already in use).
@@ -462,7 +480,14 @@ Future<void> setupHttpServerIsolate(
               switch (event) {
                 case RsServerEvent_Register(:final ip, :final info):
                   emit(HttpServerRegisterEvent(ip: ip, info: info));
-                case RsServerEvent_PrepareUpload(:final sessionId, :final ip, :final info, :final senderFingerprint, :final files):
+                case RsServerEvent_PrepareUpload(
+                  :final sessionId,
+                  :final ip,
+                  :final info,
+                  :final senderFingerprint,
+                  :final pinVerified,
+                  :final files,
+                ):
                   // The Rust server is the authority on the single-session
                   // invariant: a new request means the old session is over.
                   holder.session = null;
@@ -472,6 +497,7 @@ Future<void> setupHttpServerIsolate(
                       ip: ip,
                       info: info,
                       senderFingerprint: senderFingerprint,
+                      pinVerified: pinVerified,
                       files: files,
                     ),
                   );

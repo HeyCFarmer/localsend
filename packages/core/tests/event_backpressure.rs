@@ -62,6 +62,7 @@ async fn start_server_with_stalled_events(
         },
         None,
         Some(ServerConfigV2 {
+            interface_filter: None,
             pin: None,
             verify_checksums: true,
             event_tx,

@@ -14,6 +14,12 @@ pub struct ClientState {
 
 pub type IpRequestCountMap = Arc<Mutex<HashMap<String, u32>>>;
 
+/// (offerer, offeree) -> the session id of the offer that was relayed.
+///
+/// The server only relays an answer that answers an offer it relayed itself,
+/// so that a peer cannot inject an answer into a negotiation it is not part of.
+pub type OfferMap = Arc<Mutex<HashMap<(Uuid, Uuid), String>>>;
+
 #[derive(Clone)]
 pub struct AppState {
     /// Map of peer IDs to WebSocket message senders.
@@ -21,6 +27,10 @@ pub struct AppState {
 
     /// Map of IP addresses to the number of requests.
     pub request_count_map: IpRequestCountMap,
+
+    /// The offers the server relayed, so that only the peer that received an
+    /// offer can answer it.
+    pub offers: OfferMap,
 }
 
 impl AppState {
@@ -28,6 +38,7 @@ impl AppState {
         Self {
             tx_map: Arc::new(Mutex::new(HashMap::new())),
             request_count_map: Arc::new(Mutex::new(HashMap::new())),
+            offers: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }

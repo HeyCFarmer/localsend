@@ -1627,6 +1627,9 @@ class Translations$dialogs$favoriteEditDialog$en {
 
   /// en: 'Enter a whole number between 1 and 65535.'
   String get invalidPort => 'Enter a whole number between 1 and 65535.';
+
+  /// en: 'Enter a valid IP address, for example 192.168.1.10.'
+  String get invalidIp => 'Enter a valid IP address, for example 192.168.1.10.';
 }
 
 // Path: dialogs.fileInfo

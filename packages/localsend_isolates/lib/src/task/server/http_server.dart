@@ -25,6 +25,8 @@ class HttpServerService {
     required bool verifyChecksums,
     required WebParams web,
     required String? showToken,
+    required List<String>? networkWhitelist,
+    required List<String>? networkBlacklist,
   }) async {
     if (_server != null) {
       throw StateError('Server already running');
@@ -42,6 +44,8 @@ class HttpServerService {
       verifyChecksums: verifyChecksums,
       web: web,
       showToken: showToken,
+      networkWhitelist: networkWhitelist,
+      networkBlacklist: networkBlacklist,
     );
     _server = server;
     return server.listen();

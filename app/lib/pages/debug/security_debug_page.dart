@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/widget/debug_entry.dart';
@@ -34,10 +35,13 @@ class SecurityDebugPage extends StatelessWidget {
             name: 'Certificate',
             value: securityContext.certificate,
           ),
-          DebugEntry(
-            name: 'Private Key',
-            value: securityContext.privateKey,
-          ),
+          // The private key is the complete device identity: it is only
+          // shown in a development build.
+          if (kDebugMode)
+            DebugEntry(
+              name: 'Private Key',
+              value: securityContext.privateKey,
+            ),
           DebugEntry(
             name: 'Public Key',
             value: securityContext.publicKey,

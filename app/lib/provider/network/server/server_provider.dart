@@ -179,6 +179,8 @@ class ServerService extends Notifier<ServerState?> {
               pages: customWebPages,
             ),
             showToken: settings.showToken,
+            networkWhitelist: settings.networkWhitelist,
+            networkBlacklist: settings.networkBlacklist,
           ),
         );
 

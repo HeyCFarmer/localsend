@@ -88,6 +88,28 @@ pub(crate) struct LocalInterfaceV6 {
     pub(crate) index: u32,
 }
 
+/// The addresses of the local interfaces that pass `filter`.
+///
+/// The HTTP server uses this to refuse connections that arrive on a network
+/// the application excluded, so that excluding a network really keeps it out
+/// of the server port and not only out of the announcements.
+pub fn allowed_local_addresses(filter: &InterfaceFilter) -> std::io::Result<Vec<IpAddr>> {
+    let mut by_name: Vec<(String, Vec<IpAddr>)> = Vec::new();
+    for interface in if_addrs::get_if_addrs()? {
+        let addresses: Vec<IpAddr> = vec![interface.addr.ip()];
+        match by_name.iter_mut().find(|(name, _)| *name == interface.name) {
+            Some((_, known)) => known.extend(addresses),
+            None => by_name.push((interface.name.clone(), addresses)),
+        }
+    }
+
+    Ok(by_name
+        .into_iter()
+        .filter(|(_, addresses)| !filter.is_ignored(addresses))
+        .flat_map(|(_, addresses)| addresses)
+        .collect())
+}
+
 /// The local network interfaces that multicast sockets can be bound to.
 pub(crate) struct LocalInterfaces {
     /// One entry per IPv4 address of an interface.

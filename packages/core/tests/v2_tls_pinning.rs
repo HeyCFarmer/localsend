@@ -136,6 +136,7 @@ async fn start_tls_server_with_web(identity: &Identity, web: WebConfig) -> TestS
         },
         None,
         Some(ServerConfigV2 {
+            interface_filter: None,
             pin: None,
             verify_checksums: true,
             event_tx,
@@ -505,7 +506,10 @@ async fn test_client_without_cert_cannot_claim_fingerprint() {
     })
     .await
     .expect("the authenticated register should arrive");
-    assert_eq!(*server.registers.lock().await, vec![peer.fingerprint.clone()]);
+    assert_eq!(
+        *server.registers.lock().await,
+        vec![peer.fingerprint.clone()]
+    );
 
     // A prepare-upload still reaches the application (browsers upload this
     // way), but as an anonymous sender, not as the claimed favorite.

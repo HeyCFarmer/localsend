@@ -4,7 +4,7 @@ use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::Request;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::sync::{mpsc, oneshot};
 
 /// Channel capacity for file upload chunks (provides backpressure).
@@ -102,6 +102,72 @@ pub(crate) enum SaveResult {
     HashMismatch,
 }
 
+/// Creates the destination file for a received upload.
+///
+/// The path is opened without following symbolic links, and none of its
+/// parent directories may be one either: a link in the path would let a peer
+/// (or any local process that can write into the destination directory) make
+/// the received bytes land outside the directory the user chose.
+async fn create_file_no_follow(path: &Path) -> Result<tokio::fs::File, String> {
+    check_no_symlink_in_path(path)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = path.to_path_buf();
+        let display = path.display().to_string();
+        let display_for_error = display.clone();
+        tokio::task::spawn_blocking(move || {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&path)
+                .map_err(|e| format!("Failed to create {display}: {e}"))?;
+            Ok(tokio::fs::File::from_std(file))
+        })
+        .await
+        .unwrap_or_else(|err| Err(format!("Failed to create {display_for_error}: {err}")))
+    }
+
+    #[cfg(not(unix))]
+    {
+        tokio::fs::File::create(path)
+            .await
+            .map_err(|e| format!("Failed to create {}: {e}", path.display()))
+    }
+}
+
+/// Refuses a destination whose path contains a symbolic link.
+///
+/// A link in the path would let a peer (or any local process that can write
+/// into the destination directory) make the received bytes land outside the
+/// directory the user chose.
+fn check_no_symlink_in_path(path: &Path) -> Result<(), String> {
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+
+    let mut current = Some(parent);
+    while let Some(dir) = current {
+        match std::fs::symlink_metadata(dir) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(format!(
+                    "Refusing to write through the symbolic link {}",
+                    dir.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("Failed to inspect {}: {err}", dir.display())),
+        }
+        current = dir.parent();
+    }
+
+    Ok(())
+}
+
 /// Forwards the body of `req` to `target`.
 pub(crate) async fn save_req_to_target(
     req: Request<Incoming>,
@@ -127,11 +193,7 @@ pub(crate) async fn save_req_to_target(
             progress_tx,
         } => {
             let (binary_tx, result_rx) = spawn_file_writer(
-                async move {
-                    tokio::fs::File::create(&path)
-                        .await
-                        .map_err(|e| format!("Failed to create {}: {e}", path.display()))
-                },
+                async move { create_file_no_follow(&path).await },
                 file_size,
                 progress_tx,
                 timestamps,

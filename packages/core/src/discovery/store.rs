@@ -205,6 +205,10 @@ impl StatefulDevice {
         let mut channels: Vec<_> = self.channels.iter().collect();
         channels.sort_by_key(|(channel, state)| {
             std::cmp::Reverse((
+                // A channel that proves the peer's identity outranks one that
+                // does not: an unauthenticated observation must never become
+                // the address the application transfers files to.
+                u8::from(!channel.authenticates()),
                 state.outbound.rank(),
                 channel.address_preference(),
                 self.last_confirmed(channel),
@@ -263,12 +267,25 @@ impl StatefulDevice {
 
         let is_new = !self.confirmed;
         self.confirmed = true;
-        self.device = device.clone();
+        // Only an observation over a channel that authenticates the peer may
+        // redefine the identity of an already confirmed device. Otherwise a
+        // host that merely claims the device's fingerprint could rename it and
+        // move the address the application dials it on (GHSA-hxmj-fjxh-v795).
+        if is_new || device.channel.authenticates() || !self.has_authenticating_channel() {
+            self.device = device.clone();
+        }
         if is_new {
             DiscoveryEvent::Discovered { device }
         } else {
             DiscoveryEvent::Updated { device }
         }
+    }
+
+    /// Whether the entry already holds a channel that proves the peer's
+    /// identity, i.e. one that was reached over a mutually authenticated
+    /// connection.
+    fn has_authenticating_channel(&self) -> bool {
+        self.channels.keys().any(|channel| channel.authenticates())
     }
 
     /// Updates the per-direction state of `channel`.
@@ -1239,7 +1256,10 @@ mod tests {
             Ok(()),
             SystemTime::now(),
         );
-        assert!(matches!(event, Some(None)), "expected no event, got {event:?}");
+        assert!(
+            matches!(event, Some(None)),
+            "expected no event, got {event:?}"
+        );
 
         let known = store.by_fingerprint("a").unwrap();
         assert_eq!(ranked_hosts(&known), ["192.168.0.10"]);

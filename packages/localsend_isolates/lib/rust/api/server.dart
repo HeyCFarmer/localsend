@@ -10,7 +10,7 @@ import 'package:localsend_isolates/rust/frb_generated.dart';
 
 part 'server.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `handle_server_event`, `handle_web_event`, `recv_opt`, `resolve_file_content`, `resolve_upload_target`, `stop`
+// These functions are ignored because they are not marked as `pub`: `close_upload_target_fd`, `handle_server_event`, `handle_web_event`, `recv_opt`, `resolve_file_content`, `resolve_upload_target`, `stop`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ServerInstance`
 
 /// Starts the HTTP server on the given port (IPv4 and IPv6).
@@ -38,6 +38,8 @@ Future<RsHttpServer> startServer({
   required bool verifyChecksums,
   required WebParams web,
   String? showToken,
+  List<String>? networkWhitelist,
+  List<String>? networkBlacklist,
 }) => RustLib.instance.api.crateApiServerStartServer(
   port: port,
   tls: tls,
@@ -50,6 +52,8 @@ Future<RsHttpServer> startServer({
   verifyChecksums: verifyChecksums,
   web: web,
   showToken: showToken,
+  networkWhitelist: networkWhitelist,
+  networkBlacklist: networkBlacklist,
 );
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RsHttpServer>>
@@ -198,6 +202,9 @@ sealed class RsServerEvent with _$RsServerEvent {
     /// `None` when the sender presented no client certificate on TLS (e.g. a
     /// browser on the receive-via-link page): the sender is anonymous.
     String? senderFingerprint,
+
+    /// Whether the request presented the PIN the server requires.
+    required bool pinVerified,
     required Map<String, FileDto> files,
   }) = RsServerEvent_PrepareUpload;
 

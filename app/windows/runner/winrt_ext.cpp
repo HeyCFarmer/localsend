@@ -48,11 +48,13 @@ winrt::hstring GetSharedMedia() {
   JsonObject json;
   if (data.Contains(StandardDataFormats::Text())) {
     auto text = data.GetTextAsync().get();
+    // A distinct key per format: sharing the same key let a Uri silently
+    // overwrite the shared text.
     json.SetNamedValue(L"content", JsonValue::CreateStringValue(text));
   }
   if (data.Contains(StandardDataFormats::Uri())) {
     auto uri = data.GetUriAsync().get();
-    json.SetNamedValue(L"content", JsonValue::CreateStringValue(uri.ToString()));
+    json.SetNamedValue(L"uri", JsonValue::CreateStringValue(uri.ToString()));
   }
   if (data.Contains(StandardDataFormats::StorageItems())) {
     JsonArray attachments;

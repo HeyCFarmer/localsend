@@ -1,6 +1,6 @@
 use crate::http::dto_v2::{InfoResponseDtoV2, PrepareDownloadResponseDtoV2};
 use crate::http::server::common::error::AppError;
-use crate::http::server::common::pin::check_pin;
+use crate::http::server::common::pin::{check_pin, PinAttempts};
 use crate::http::server::common::query::parse_query;
 use crate::http::server::common::response::{full_body, BoxedBody, JsonResponse};
 use crate::http::server::PeerIp;
@@ -14,11 +14,11 @@ use lru::LruCache;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tokio_stream::StreamExt;
+use uuid::Uuid;
 
 /// Events emitted by the web download (download API) endpoints that must be handled
 /// by the application. Web download can be enabled independently of the v2 endpoints.
@@ -195,11 +195,11 @@ pub(crate) struct WebDownloadState {
     /// Channel on which server events are emitted to the application.
     pub(crate) event_tx: mpsc::Sender<WebDownloadEvent>,
 
-    /// Download sessions, keyed by session ID (the client's IP address).
-    pub(crate) sessions: Mutex<HashMap<String, WebDownloadSession>>,
+    /// Download sessions, keyed by a random session capability.
+    pub(crate) sessions: Mutex<LruCache<String, WebDownloadSession>>,
 
-    /// Maps client IPs to the number of failed PIN attempts.
-    pub(crate) pin_attempts: Mutex<LruCache<IpAddr, u32>>,
+    /// Maps peers to the number of failed PIN attempts.
+    pub(crate) pin_attempts: Mutex<PinAttempts>,
 }
 
 impl WebDownloadState {
@@ -208,7 +208,7 @@ impl WebDownloadState {
             files: config.files,
             pin: config.pin,
             event_tx: config.event_tx,
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Mutex::new(LruCache::new(NonZeroUsize::new(128).unwrap())),
             pin_attempts: Mutex::new(LruCache::new(NonZeroUsize::new(200).unwrap())),
         }
     }
@@ -317,7 +317,7 @@ pub(crate) async fn prepare_download(
     if let Some(session_id) = query.get("sessionId") {
         let sessions = web.sessions.lock().await;
         let valid = sessions
-            .get(session_id)
+            .peek(session_id)
             .is_some_and(|session| session.accepted && session.ip == client_info.ip);
         if valid {
             drop(sessions);
@@ -329,7 +329,7 @@ pub(crate) async fn prepare_download(
         web.pin.as_deref(),
         &web.pin_attempts,
         &query,
-        client_info.ip.ip,
+        client_info.ip,
     )
     .await?;
 
@@ -340,10 +340,24 @@ pub(crate) async fn prepare_download(
         .map(str::to_string);
 
     // One session per IP; a new request replaces any previous session of this client.
-    let session_id = client_info.ip.to_string();
+    //
+    // The session id is a random capability, not the client's address: an
+    // address is not a secret (peers behind one NAT share it), so a session
+    // keyed by it could be reused by any other peer that happens to have the
+    // same source address.
+    let session_id = Uuid::new_v4().to_string();
     {
         let mut sessions = web.sessions.lock().await;
-        sessions.insert(
+        // One session per client: drop the previous session of this client.
+        let previous: Vec<String> = sessions
+            .iter()
+            .filter(|(_, session)| session.ip == client_info.ip)
+            .map(|(session_id, _)| session_id.clone())
+            .collect();
+        for session_id in previous {
+            sessions.pop(&session_id);
+        }
+        sessions.put(
             session_id.clone(),
             WebDownloadSession {
                 ip: client_info.ip,
@@ -407,7 +421,7 @@ pub(crate) async fn download(
     {
         let sessions = web.sessions.lock().await;
         let valid = sessions
-            .get(session_id)
+            .peek(session_id)
             .is_some_and(|session| session.accepted && session.ip == client_info.ip);
         if !valid {
             return Err(AppError::Message(
@@ -582,6 +596,6 @@ async fn clear_pending_session(web: &WebDownloadState, session_id: &str) {
         .get(session_id)
         .is_some_and(|session| !session.accepted)
     {
-        sessions.remove(session_id);
+        sessions.pop(session_id);
     }
 }

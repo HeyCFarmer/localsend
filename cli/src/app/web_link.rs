@@ -208,6 +208,7 @@ impl App {
             identity.client_info(),
             None,
             Some(ServerConfigV2 {
+                interface_filter: None,
                 pin: None,
                 verify_checksums: true,
                 event_tx: self.server_tx.clone(),

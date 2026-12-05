@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
@@ -34,6 +36,7 @@ class _FavoriteEditDialogState extends State<FavoriteEditDialog> with Refena {
   final _aliasController = TextEditingController();
   bool _fetching = false;
   String? _error;
+  String? _ipError;
   String? _portError;
 
   @override
@@ -83,6 +86,7 @@ class _FavoriteEditDialogState extends State<FavoriteEditDialog> with Refena {
               controller: _ipController,
               autofocus: widget.favorite == null && widget.prefilledDevice == null,
               enabled: !_fetching,
+              decoration: InputDecoration(errorText: _ipError),
             ),
             const SizedBox(height: 16),
             Text(t.dialogs.favoriteEditDialog.port),
@@ -156,6 +160,17 @@ class _FavoriteEditDialogState extends State<FavoriteEditDialog> with Refena {
                     return;
                   }
 
+                  // The address of a favourite must be a literal IP address:
+                  // a host name would be resolved and contacted by the system
+                  // resolver on every automatic discovery, which turns a
+                  // one-off entry into recurring traffic to a third party.
+                  final ip = _ipController.text.trim();
+                  if (InternetAddress.tryParse(ip) == null) {
+                    setState(() => _ipError = t.dialogs.favoriteEditDialog.invalidIp);
+                    return;
+                  }
+                  setState(() => _ipError = null);
+
                   final port = int.tryParse(_portController.text);
                   if (port == null || port < 1 || port > 65535) {
                     setState(() => _portError = t.dialogs.favoriteEditDialog.invalidPort);
@@ -176,7 +191,7 @@ class _FavoriteEditDialogState extends State<FavoriteEditDialog> with Refena {
                         .dispatchAsync(
                           UpdateFavoriteAction(
                             existingFavorite.copyWith(
-                              ip: _ipController.text,
+                              ip: ip,
                               port: port,
                               alias: trimmedNewAlias,
                               customAlias: existingFavorite.customAlias || trimmedNewAlias != existingFavorite.alias,

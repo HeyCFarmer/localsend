@@ -71,13 +71,16 @@ pub async fn ws_handler(
     };
 
     let ip = {
-        // Prefer the forwarded IP if available.
+        // The forwarded IP is only trusted when the request came from a
+        // configured proxy: otherwise any client could pick its own room and
+        // its own rate-limit bucket with a header.
         let raw_forwarded = headers
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.split(',').last()) // Get the last component
             .map(|v| v.trim().to_string())
-            .and_then(|v| IpAddr::from_str(&v).ok());
+            .and_then(|v| IpAddr::from_str(&v).ok())
+            .filter(|_| is_trusted_proxy(&addr.ip()));
 
         raw_forwarded.unwrap_or(addr.ip())
     };
@@ -86,6 +89,7 @@ pub async fn ws_handler(
         handle_socket(
             state.tx_map,
             state.request_count_map,
+            state.offers,
             socket,
             get_ip_group(ip),
             peer_info,
@@ -93,10 +97,28 @@ pub async fn ws_handler(
     }))
 }
 
+/// Whether the peer address is a configured trusted proxy.
+///
+/// The `TRUSTED_PROXY_IPS` environment variable holds a comma-separated list
+/// of proxy addresses. When it is not set, the forwarded address of a request
+/// is never trusted and the socket address is used instead.
+fn is_trusted_proxy(ip: &IpAddr) -> bool {
+    static TRUSTED_PROXIES: LazyLock<Vec<IpAddr>> = LazyLock::new(|| {
+        std::env::var("TRUSTED_PROXY_IPS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|value| IpAddr::from_str(value.trim()).ok())
+            .collect()
+    });
+
+    TRUSTED_PROXIES.contains(ip)
+}
+
 /// The websocket context (one per connected device) is handled here.
 async fn handle_socket(
     tx_map: TxMap,
     request_count_map: IpRequestCountMap,
+    offers: crate::config::state::OfferMap,
     socket: WebSocket,
     ip_group: String,
     peer: ClientInfo,
@@ -185,6 +207,7 @@ async fn handle_socket(
 
     let tx_map_clone = tx_map.clone();
     let ip_group_clone = ip_group.clone();
+    let offers_clone = offers.clone();
     let mut recv_task = tokio::spawn(async move {
         while let Ok(Some(Ok(msg))) = tokio::time::timeout(IDLE_TIMEOUT, receiver.next()).await {
             if let Message::Text(text) = msg {
@@ -212,22 +235,42 @@ async fn handle_socket(
                             .await
                         }
                         WsClientMessage::Offer(sdp) => {
-                            send_to_peer_with_lock(
+                            let session_id = sdp.session_id.clone();
+                            let target = sdp.target;
+                            if send_to_peer_with_lock(
                                 &tx_map_clone,
                                 &ip_group_clone,
                                 peer.clone(),
                                 WsClientSdpMessageWrapper::Offer(sdp),
                             )
                             .await
+                            {
+                                // Remember the offer, so that only the peer
+                                // that received it can answer it.
+                                offers_clone
+                                    .lock()
+                                    .await
+                                    .insert((peer.id, target), session_id);
+                            }
                         }
                         WsClientMessage::Answer(sdp) => {
-                            send_to_peer_with_lock(
+                            // An answer is only relayed when it answers an
+                            // offer the server relayed to that peer.
+                            let expected = offers_clone
+                                .lock()
+                                .await
+                                .get(&(sdp.target, peer.id))
+                                .cloned();
+                            if expected.as_deref() != Some(sdp.session_id.as_str()) {
+                                continue;
+                            }
+                            let _ = send_to_peer_with_lock(
                                 &tx_map_clone,
                                 &ip_group_clone,
                                 peer.clone(),
                                 WsClientSdpMessageWrapper::Answer(sdp),
                             )
-                            .await
+                            .await;
                         }
                     }
                 }
@@ -320,7 +363,7 @@ async fn send_to_peer_with_lock(
     ip_group: &str,
     origin_peer: ClientInfo,
     message: WsClientSdpMessageWrapper,
-) {
+) -> bool {
     let target = match &message {
         WsClientSdpMessageWrapper::Offer(inner) => inner.target,
         WsClientSdpMessageWrapper::Answer(inner) => inner.target,
@@ -356,8 +399,10 @@ async fn send_to_peer_with_lock(
             }
         };
 
-        let _ = tx.try_send(server_message);
+        return tx.try_send(server_message).is_ok();
     }
+
+    false
 }
 
 async fn protect_ddos_request_count(

@@ -15,6 +15,7 @@ use crate::http::server::web::{WebConfig, WebShare};
 use crate::http::state::ClientInfo;
 use common::client_cert_verifier::CustomClientCertVerifier;
 use common::error::AppError;
+use common::pin::PinAttempts;
 use common::response;
 use common::response::BoxedBody;
 use common::session::SessionStateV2;
@@ -41,6 +42,13 @@ pub struct ServerConfigV2 {
     /// Optional PIN that senders must provide via the `pin` query parameter.
     pub pin: Option<String>,
 
+    /// Restricts the server to the local interfaces that pass the filter.
+    ///
+    /// The application configures this from its network interface whitelist and
+    /// blacklist, so a network the user excluded is not reachable on the
+    /// server port. `None` means every local address is allowed.
+    pub interface_filter: Option<crate::util::interface::InterfaceFilter>,
+
     /// Whether the SHA-256 checksums that senders provide for their files are
     /// verified after receiving. When disabled, received files are not hashed
     /// and a mismatch is not detected.
@@ -64,8 +72,8 @@ pub(crate) struct V2State {
     /// The single upload session slot. Only one session can be active at a time.
     pub(crate) session: Mutex<Option<SessionStateV2>>,
 
-    /// Maps client IPs to the number of failed PIN attempts.
-    pub(crate) pin_attempts: Mutex<LruCache<IpAddr, u32>>,
+    /// Maps peers to the number of failed PIN attempts.
+    pub(crate) pin_attempts: Mutex<PinAttempts>,
 }
 
 #[derive(Clone)]
@@ -90,6 +98,10 @@ pub struct AppState {
 
     /// Limits the connections being served, shared by the IPv4 and IPv6 listeners.
     connection_limiter: Arc<ConnectionLimiter>,
+
+    /// Local addresses the server accepts connections on, when the application
+    /// restricts them (see [`ServerConfigV2::interface_filter`]).
+    allowed_local_addresses: Option<Arc<Vec<IpAddr>>>,
 }
 
 impl AppState {
@@ -99,17 +111,27 @@ impl AppState {
         v2_config: Option<ServerConfigV2>,
         web_config: WebConfig,
     ) -> Self {
-        let v2 = v2_config.map(|config| {
+        let v2 = v2_config.as_ref().map(|config| {
             Arc::new(V2State {
-                pin: config.pin,
+                pin: config.pin.clone(),
                 verify_checksums: config.verify_checksums,
-                event_tx: config.event_tx,
+                event_tx: config.event_tx.clone(),
                 session: Mutex::new(None),
                 pin_attempts: Mutex::new(LruCache::new(NonZeroUsize::new(200).unwrap())),
             })
         });
 
         let internal = internal_config.map(|config| Arc::new(InternalState::new(config)));
+
+        let allowed_local_addresses = v2_config
+            .as_ref()
+            .and_then(|config| config.interface_filter.as_ref())
+            .and_then(|filter| {
+                crate::util::interface::allowed_local_addresses(filter)
+                    .ok()
+                    .filter(|addresses| !addresses.is_empty())
+                    .map(Arc::new)
+            });
 
         Self {
             info,
@@ -123,6 +145,7 @@ impl AppState {
             ))),
             v2,
             connection_limiter: ConnectionLimiter::new(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP),
+            allowed_local_addresses,
         }
     }
 }
@@ -446,6 +469,19 @@ async fn start_server_with_listener(
             }
         };
 
+        // The application may restrict the server to a set of local addresses
+        // (its network interface whitelist/blacklist). A connection that
+        // arrived on an excluded address is dropped before it is served.
+        if let Some(allowed) = &app_state.allowed_local_addresses {
+            let local_ip = tcp_stream.local_addr().map(|addr| addr.ip()).ok();
+            if !local_ip.is_some_and(|local_ip| allowed.contains(&local_ip)) {
+                tracing::debug!(
+                    "Refusing connection on a local address that is not allowed: {local_ip:?}"
+                );
+                continue;
+            }
+        }
+
         // Dropping the stream closes the connection.
         let permit = match app_state.connection_limiter.try_acquire(remote_addr.ip()) {
             Ok(permit) => permit,
@@ -689,7 +725,7 @@ async fn handle_request_inner(mut req: Request<Incoming>) -> Result<Response<Box
             v2::cancel(req, state, client_info).await
         }
         // The versioned path is retained for compatibility, but this endpoint is internal.
-        (&Method::POST, "/api/localsend/v2/show") => internal::show(req, state).await,
+        (&Method::POST, "/api/localsend/v2/show") => internal::show(req, state, client_info).await,
         (&Method::POST, "/api/localsend/v3/nonce") => {
             Ok(v3::nonce_exchange(req.into_body(), state, client_info)
                 .await?

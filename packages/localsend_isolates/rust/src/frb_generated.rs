@@ -33,7 +33,7 @@ use crate::api::server::*;
 use crate::api::stream::*;
 use crate::api::webrtc::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
+use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
 
 // Section: boilerplate
@@ -3364,6 +3364,8 @@ fn wire__crate__api__server__start_server_impl(
             let api_verify_checksums = <bool>::sse_decode(&mut deserializer);
             let api_web = <crate::api::server::WebParams>::sse_decode(&mut deserializer);
             let api_show_token = <Option<String>>::sse_decode(&mut deserializer);
+            let api_network_whitelist = <Option<Vec<String>>>::sse_decode(&mut deserializer);
+            let api_network_blacklist = <Option<Vec<String>>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -3380,6 +3382,8 @@ fn wire__crate__api__server__start_server_impl(
                             api_verify_checksums,
                             api_web,
                             api_show_token,
+                            api_network_whitelist,
+                            api_network_blacklist,
                         )
                         .await?;
                         Ok(output_ok)
@@ -4859,6 +4863,7 @@ impl SseDecode for crate::api::server::RsServerEvent {
                 let mut var_ip = <String>::sse_decode(deserializer);
                 let mut var_info = <crate::api::server::RegisterDtoV2>::sse_decode(deserializer);
                 let mut var_senderFingerprint = <Option<String>>::sse_decode(deserializer);
+                let mut var_pinVerified = <bool>::sse_decode(deserializer);
                 let mut var_files =
                     <std::collections::HashMap<String, crate::api::model::FileDto>>::sse_decode(
                         deserializer,
@@ -4868,6 +4873,7 @@ impl SseDecode for crate::api::server::RsServerEvent {
                     ip: var_ip,
                     info: var_info,
                     sender_fingerprint: var_senderFingerprint,
+                    pin_verified: var_pinVerified,
                     files: var_files,
                 };
             }
@@ -6401,6 +6407,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::server::RsServerEvent {
                 ip,
                 info,
                 sender_fingerprint,
+                pin_verified,
                 files,
             } => [
                 1.into_dart(),
@@ -6408,6 +6415,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::server::RsServerEvent {
                 ip.into_into_dart().into_dart(),
                 info.into_into_dart().into_dart(),
                 sender_fingerprint.into_into_dart().into_dart(),
+                pin_verified.into_into_dart().into_dart(),
                 files.into_into_dart().into_dart(),
             ]
             .into_dart(),
@@ -7872,6 +7880,7 @@ impl SseEncode for crate::api::server::RsServerEvent {
                 ip,
                 info,
                 sender_fingerprint,
+                pin_verified,
                 files,
             } => {
                 <i32>::sse_encode(1, serializer);
@@ -7879,6 +7888,7 @@ impl SseEncode for crate::api::server::RsServerEvent {
                 <String>::sse_encode(ip, serializer);
                 <crate::api::server::RegisterDtoV2>::sse_encode(info, serializer);
                 <Option<String>>::sse_encode(sender_fingerprint, serializer);
+                <bool>::sse_encode(pin_verified, serializer);
                 <std::collections::HashMap<String, crate::api::model::FileDto>>::sse_encode(
                     files, serializer,
                 );
@@ -8240,7 +8250,7 @@ mod io {
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
-    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
+    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate
@@ -8424,7 +8434,7 @@ mod web {
     };
     use flutter_rust_bridge::for_generated::wasm_bindgen;
     use flutter_rust_bridge::for_generated::wasm_bindgen::prelude::*;
-    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
+    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate

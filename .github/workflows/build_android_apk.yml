@@ -26,6 +26,12 @@ jobs:
   build_apk:
     needs: build
     runs-on: ubuntu-22.04
+    # Same protection as the Windows signing jobs: the release keystore may
+    # only be used by a release that a maintainer approved.
+    environment: packaging
+    permissions:
+      id-token: write
+      contents: read
 
     steps:
       - name: Checkout repository

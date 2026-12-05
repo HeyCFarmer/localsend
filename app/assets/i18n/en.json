@@ -466,7 +466,8 @@
       "auto": "(auto)",
       "ip": "IP Address",
       "port": "Port",
-      "invalidPort": "Enter a whole number between 1 and 65535."
+      "invalidPort": "Enter a whole number between 1 and 65535.",
+      "invalidIp": "Enter a valid IP address, for example 192.168.1.10."
     },
     "fileInfo": {
       "title": "File information",

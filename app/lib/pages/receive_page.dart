@@ -48,7 +48,22 @@ class ReceivePageVm {
     required this.onAccept,
     required this.onDecline,
     required this.onClose,
-  }) : isLink = message != null && !message.trim().contains(RegExp(r'\s')) && (Uri.tryParse(message.trim())?.isAbsolute ?? false);
+  }) : isLink = _isSafeLink(message);
+}
+
+/// Whether the received message is a link that may be opened.
+///
+/// Only http and https links are offered: a peer must not be able to make the
+/// application hand an arbitrary scheme (`file:`, `javascript:`, `intent:`,
+/// an application specific scheme) to the operating system.
+bool _isSafeLink(String? message) {
+  if (message == null) return false;
+  final trimmed = message.trim();
+  if (trimmed.contains(RegExp(r'\s'))) return false;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || !uri.isAbsolute) return false;
+  final scheme = uri.scheme.toLowerCase();
+  return scheme == 'http' || scheme == 'https';
 }
 
 class ReceivePage extends StatefulWidget {

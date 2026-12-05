@@ -8,7 +8,7 @@ use localsend::http::server::internal::{InternalConfig, InternalEvent};
 pub use localsend::http::server::v2::SessionEndReasonV2;
 use localsend::http::server::v2::{PrepareUploadDecisionV2, ServerEventV2};
 use localsend::http::server::web::{
-    WebConfig, WebMode as CoreWebMode, WebDownloadConfig, WebDownloadEvent,
+    WebConfig, WebDownloadConfig, WebDownloadEvent, WebMode as CoreWebMode,
 };
 pub use localsend::http::server::web::{WebI18n, WebPages};
 use localsend::http::state::ClientInfo;
@@ -48,6 +48,8 @@ pub enum RsServerEvent {
         /// `None` when the sender presented no client certificate on TLS (e.g. a
         /// browser on the receive-via-link page): the sender is anonymous.
         sender_fingerprint: Option<String>,
+        /// Whether the request presented the PIN the server requires.
+        pin_verified: bool,
         files: HashMap<String, FileDto>,
     },
 
@@ -213,6 +215,8 @@ pub async fn start_server(
     verify_checksums: bool,
     web: WebParams,
     show_token: Option<String>,
+    network_whitelist: Option<Vec<String>>,
+    network_blacklist: Option<Vec<String>>,
 ) -> anyhow::Result<RsHttpServer> {
     // Stop a server left over from before a hot restart (its Dart owner died
     // without calling stop)
@@ -270,6 +274,10 @@ pub async fn start_server(
             pin,
             verify_checksums,
             event_tx,
+            interface_filter: Some(localsend::util::interface::InterfaceFilter {
+                whitelist: network_whitelist,
+                blacklist: network_blacklist,
+            }),
         }),
         web_config,
         stop_rx,
@@ -374,6 +382,7 @@ impl RsHttpServer {
                 ip,
                 info,
                 sender_fingerprint,
+                pin_verified,
                 files,
                 decision_tx,
             } => {
@@ -383,6 +392,7 @@ impl RsHttpServer {
                     ip: ip.to_string(),
                     info,
                     sender_fingerprint,
+                    pin_verified,
                     files,
                 })
                 .is_ok()
@@ -564,9 +574,12 @@ impl RsHttpServer {
             let (result_tx, result_rx) = oneshot::channel::<Result<(), String>>();
             let target = resolve_upload_target(path, file_descriptor, result_tx, progress_tx)?;
 
-            target_tx
-                .send(target)
-                .map_err(|_| anyhow::anyhow!("Upload request already ended"))?;
+            target_tx.send(target).map_err(|target| {
+                // The request is gone, so nobody will ever write to the
+                // descriptor: close it here instead of leaking it.
+                close_upload_target_fd(&target);
+                anyhow::anyhow!("Upload request already ended")
+            })?;
 
             match result_rx.await {
                 Ok(Ok(())) => Ok(()),
@@ -702,6 +715,21 @@ async fn recv_opt<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
     }
 }
 
+/// Closes the raw file descriptor of an upload target that could not be
+/// handed over to the transfer.
+fn close_upload_target_fd(target: &FileUploadTarget) {
+    #[cfg(target_os = "android")]
+    if let FileUploadTarget::Fd { fd, .. } = target {
+        // SAFETY: the descriptor is owned by the target and is not used
+        // anywhere else.
+        unsafe {
+            libc::close(*fd);
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = target;
+}
+
 fn resolve_upload_target(
     path: Option<String>,
     file_descriptor: Option<i32>,
@@ -746,7 +774,9 @@ fn resolve_file_content(
         (None, Some(file_descriptor)) => {
             #[cfg(target_os = "android")]
             {
-                Ok(FileContent::Fd(file_descriptor))
+                Ok(FileContent::Fd(
+                    localsend::model::transfer::OwnedRawFd::new(file_descriptor),
+                ))
             }
             #[cfg(not(target_os = "android"))]
             {

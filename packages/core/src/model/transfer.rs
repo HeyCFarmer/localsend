@@ -36,7 +36,48 @@ pub enum FileContent {
 
     /// A raw file descriptor the content is read from (Android only).
     #[cfg(target_os = "android")]
-    Fd(std::os::fd::RawFd),
+    Fd(OwnedRawFd),
+}
+
+/// A raw file descriptor that owns the descriptor and closes it on drop.
+///
+/// A raw descriptor has no owner that closes it, so a value that carries one
+/// has to close it itself. The descriptor is only owned by this value until it
+/// is handed to a `File`, which takes the ownership over.
+#[cfg(target_os = "android")]
+#[derive(Debug)]
+pub struct OwnedRawFd(std::os::fd::RawFd);
+
+#[cfg(target_os = "android")]
+impl OwnedRawFd {
+    /// Takes the ownership of the descriptor.
+    pub fn new(fd: std::os::fd::RawFd) -> Self {
+        Self(fd)
+    }
+
+    /// The descriptor, without giving up the ownership.
+    pub fn raw(&self) -> std::os::fd::RawFd {
+        self.0
+    }
+
+    /// Gives up the ownership of the descriptor: the caller becomes
+    /// responsible for closing it.
+    pub fn into_raw(self) -> std::os::fd::RawFd {
+        let fd = self.0;
+        std::mem::forget(self);
+        fd
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Drop for OwnedRawFd {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor is owned by this value and is not used
+        // anywhere else.
+        unsafe {
+            libc::close(self.0);
+        }
+    }
 }
 
 impl FileContent {
@@ -83,8 +124,11 @@ impl FileContent {
             FileContent::Fd(fd) => {
                 use std::os::fd::FromRawFd;
 
-                tracing::info!("Reading file content from file descriptor: {fd}");
+                tracing::info!("Reading file content from file descriptor: {}", fd.raw());
                 let (tx, rx) = mpsc::channel(FILE_CHANNEL_CAPACITY);
+                // The ownership of the descriptor moves to the `File`, so the
+                // wrapper must not close it anymore.
+                let fd = fd.into_raw();
                 // SAFETY: the descriptor is owned by this transfer; wrapping it in
                 // a File transfers that ownership so it is closed once reading finishes.
                 let std_file = unsafe { std::fs::File::from_raw_fd(fd) };

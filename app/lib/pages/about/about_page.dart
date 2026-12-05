@@ -1,4 +1,5 @@
 import 'package:collection/collection.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/gen/strings.g.dart';
@@ -165,12 +166,15 @@ class AboutPage extends StatelessWidget {
                 },
                 child: const Text('License Notices'),
               ),
-              TextButton(
-                onPressed: () async {
-                  await context.push(() => const DebugPage());
-                },
-                child: const Text('Debugging'),
-              ),
+              // The debugging pages expose the device identity, so they are
+              // only reachable in a development build.
+              if (kDebugMode)
+                TextButton(
+                  onPressed: () async {
+                    await context.push(() => const DebugPage());
+                  },
+                  child: const Text('Debugging'),
+                ),
             ],
           ),
           const SizedBox(height: 50),

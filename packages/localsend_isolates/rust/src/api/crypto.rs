@@ -81,7 +81,9 @@ pub async fn hash_file(
             (None, Some(file_descriptor), None) => {
                 #[cfg(target_os = "android")]
                 {
-                    localsend::model::transfer::FileContent::Fd(file_descriptor)
+                    localsend::model::transfer::FileContent::Fd(
+                        localsend::model::transfer::OwnedRawFd::new(file_descriptor),
+                    )
                 }
                 #[cfg(not(target_os = "android"))]
                 {
