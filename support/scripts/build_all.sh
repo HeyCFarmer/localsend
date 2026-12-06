@@ -98,9 +98,19 @@ done
 
 has_target() { case ",$TARGETS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 
+# ------------------------------------------------- 机器本地的工具链环境 ----
+# 有些机器没有 root，工具链是解包到本地目录的（clang/cmake/系统头文件…），
+# 这些路径没法由脚本猜出来。放一个 $HOME/.localsend-build-env.sh 就会被自动加载，
+# 文件不存在就什么都不做 —— macOS / Windows 上不受影响。
+if [ -f "$HOME/.localsend-build-env.sh" ]; then
+  # shellcheck disable=SC1090,SC1091
+  . "$HOME/.localsend-build-env.sh"
+  info "已加载本机工具链环境：$HOME/.localsend-build-env.sh"
+fi
+
 # ------------------------------------------------- PATH 兜底（常见安装位置）----
 for d in "$HOME/.cargo/bin" "$HOME/.gem/bin" "$HOME/.pub-cache/bin" \
-         "/usr/local/bin" "/opt/homebrew/bin"; do
+         "$HOME/.local/bin" "/usr/local/bin" "/opt/homebrew/bin"; do
   case ":$PATH:" in
     *":$d:"*) ;;
     *) [ -d "$d" ] && PATH="$PATH:$d" ;;
@@ -152,10 +162,12 @@ find_flutter() {
     return 0
   fi
   # 常见安装位置：PATH 里没有时也别急着报错，先在几个地方找一遍
+  # （macOS 上 FVM / VS Code 默认装在 ~/development/flutter）
   local d
   for d in "$REPO_ROOT/support/submodules/flutter/bin/flutter" \
            "$HOME/opt/flutter/bin/flutter" \
            "$HOME/flutter/bin/flutter" \
+           "$HOME/development/flutter/bin/flutter" \
            "$HOME/sdk/flutter/bin/flutter" \
            "/opt/flutter/bin/flutter" \
            "/usr/local/flutter/bin/flutter"; do
@@ -167,8 +179,29 @@ find_flutter() {
   echo ""
 }
 
+# Dart SDK 用找到的 Flutter 自带的那份：版本一定对得上，而且不要求 PATH 里有 dart。
+# Windows 上 Flutter SDK 里是 dart.bat，这里一并考虑。
+find_dart() {
+  local d
+  if [ -n "$FLUTTER" ]; then
+    for d in "$(dirname "$FLUTTER")/dart" "$(dirname "$FLUTTER")/dart.bat" "$(dirname "$FLUTTER")/dart.exe"; do
+      if [ -x "$d" ]; then
+        echo "$d"
+        return 0
+      fi
+    done
+  fi
+  if need_cmd dart; then
+    command -v dart
+    return 0
+  fi
+  echo ""
+}
+
 FLUTTER="$(find_flutter)"
 [ -z "$FLUTTER" ] && die "找不到 flutter。请安装 Flutter $FLUTTER_VERSION 并加入 PATH，或初始化子模块：git submodule update --init"
+DART="$(find_dart)"
+[ -z "$DART" ] && die "找不到 dart。它应当和 flutter 装在一起（$FLUTTER 旁边），请检查 Flutter SDK 是否完整"
 
 ensure_rust() {
   if ! need_cmd cargo; then
@@ -358,9 +391,9 @@ run_codegen() {
   verify_frb_version || return 1
 
   info "生成代码（build_runner）..."
-  ( cd "$APP_DIR" && dart run build_runner build ) || { err "build_runner 失败"; return 1; }
+  ( cd "$APP_DIR" && "$DART" run build_runner build ) || { err "build_runner 失败"; return 1; }
   info "生成翻译（slang）..."
-  ( cd "$APP_DIR" && dart run slang ) || warn "slang 失败（不影响编译）"
+  ( cd "$APP_DIR" && "$DART" run slang ) || warn "slang 失败（不影响编译）"
   return 0
 }
 
@@ -610,15 +643,17 @@ patch_deb_desktop_entry() {
   if grep -qF "'org.localsend.localsend_app.desktop'" "$f"; then
     : # 已经打过补丁
   else
-    sed -i "s|'\${makeConfig.appBinaryName}.desktop'|'org.localsend.localsend_app.desktop'|" "$f" \
+    sed -i.bak "s|'\${makeConfig.appBinaryName}.desktop'|'org.localsend.localsend_app.desktop'|" "$f" \
+      && rm -f "$f.bak" \
       || { warn "desktop 文件名补丁失败"; return 0; }
   fi
   grep -qF "'org.localsend.localsend_app.desktop'" "$f" || { warn "desktop 文件名补丁未生效"; return 0; }
 
   # 让 AOT 快照带上刚才的改动
-  if command -v dart >/dev/null 2>&1; then
-    ( dart pub global deactivate flutter_distributor >/dev/null 2>&1
-      dart pub global activate flutter_distributor >/dev/null 2>&1 ) \
+  if [ -n "$DART" ]; then
+    # deactivate 失败（本来就没装过）不算错，activate 必须执行
+    ( "$DART" pub global deactivate flutter_distributor >/dev/null 2>&1 || true
+      "$DART" pub global activate flutter_distributor >/dev/null 2>&1 ) \
       || warn "flutter_distributor 重新激活失败，deb 里的 desktop 文件名可能不对"
   fi
 }
@@ -632,7 +667,7 @@ pack_linux() {
   info "打包 tar.gz..."
   ( cd "$bundle" && tar -czf "$DIST_DIR/linux/LocalSend-$ver-linux-x86-64.tar.gz" * ) || warn "tar.gz 失败"
 
-  if need_cmd dart; then
+  if [ -n "$DART" ]; then
     info "打包 deb（flutter_distributor）..."
     if command -v flutter_distributor >/dev/null 2>&1; then
       patch_deb_desktop_entry
@@ -849,7 +884,7 @@ doctor() {
   fi
 
   printf '  Dart             : '
-  need_cmd dart && dart --version 2>&1 | head -1 || echo "缺失"
+  [ -n "$DART" ] && "$DART" --version 2>&1 | head -1 || echo "缺失"
 
   printf '  Rust             : '
   if need_cmd cargo; then
