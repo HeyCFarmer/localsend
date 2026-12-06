@@ -6,6 +6,9 @@
 # Rust workspace build output
 /target/
 
+# Build artifacts produced by support/scripts/build_all.sh
+/dist/
+
 # Linux AppImage
 /app/AppDir
 /app/appimage-build
