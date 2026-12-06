@@ -113,6 +113,11 @@ if [ -d "$HOME/.gem/gems" ] && [ -z "${GEM_HOME:-}" ]; then
   export GEM_HOME="$HOME/.gem"
 fi
 
+# rustup 每次被调用（cargokit 会调 `rustup toolchain install`）都会去拉一次
+# channel manifest，网络不通或被墙时这一步会直接失败，整个编译跟着挂。
+# 工具链版本本来就由 rust-toolchain.toml 钉死了，更新检查没有意义。
+export RUSTUP_NO_UPDATE_CHECK="${RUSTUP_NO_UPDATE_CHECK:-1}"
+
 # macOS：xcode-select 可能只指向 CommandLineTools，这里自动找完整的 Xcode
 if [ "$(uname -s)" = "Darwin" ]; then
   if ! xcodebuild -version >/dev/null 2>&1; then
@@ -144,11 +149,22 @@ need_cmd() {
 find_flutter() {
   if need_cmd flutter; then
     command -v flutter
-  elif [ -x "$REPO_ROOT/support/submodules/flutter/bin/flutter" ]; then
-    echo "$REPO_ROOT/support/submodules/flutter/bin/flutter"
-  else
-    echo ""
+    return 0
   fi
+  # 常见安装位置：PATH 里没有时也别急着报错，先在几个地方找一遍
+  local d
+  for d in "$REPO_ROOT/support/submodules/flutter/bin/flutter" \
+           "$HOME/opt/flutter/bin/flutter" \
+           "$HOME/flutter/bin/flutter" \
+           "$HOME/sdk/flutter/bin/flutter" \
+           "/opt/flutter/bin/flutter" \
+           "/usr/local/flutter/bin/flutter"; do
+    if [ -x "$d" ]; then
+      echo "$d"
+      return 0
+    fi
+  done
+  echo ""
 }
 
 FLUTTER="$(find_flutter)"
@@ -577,6 +593,36 @@ linux_build_deps_check() {
   return 0
 }
 
+# flutter_app_packager 生成的 deb 把 desktop 文件写成 <二进制名>.desktop，
+# 而 Flutter 的 Linux 应用 id 是 org.localsend.localsend_app（见 linux/CMakeLists.txt）。
+# KWin 是按 Wayland app id 找 desktop 文件的，叫 localsend_app.desktop 的话，
+# 标题栏会显示通用图标。CI（build_linux_deb_x64.yml）为此打了个补丁，这里保持一致。
+#
+# 注意：pub global activate 出来的是 AOT 快照，改了 pub cache 里的源码必须
+# 重新 activate 才生效，否则跑的还是旧代码。
+patch_deb_desktop_entry() {
+  local f
+  f="$(find "$HOME/.pub-cache/hosted/pub.dev" -path '*/flutter_app_packager-*/lib/src/makers/deb/app_package_maker_deb.dart' 2>/dev/null | head -1)"
+  if [ -z "$f" ]; then
+    warn "找不到 flutter_app_packager，跳过 desktop 文件名补丁"
+    return 0
+  fi
+  if grep -qF "'org.localsend.localsend_app.desktop'" "$f"; then
+    : # 已经打过补丁
+  else
+    sed -i "s|'\${makeConfig.appBinaryName}.desktop'|'org.localsend.localsend_app.desktop'|" "$f" \
+      || { warn "desktop 文件名补丁失败"; return 0; }
+  fi
+  grep -qF "'org.localsend.localsend_app.desktop'" "$f" || { warn "desktop 文件名补丁未生效"; return 0; }
+
+  # 让 AOT 快照带上刚才的改动
+  if command -v dart >/dev/null 2>&1; then
+    ( dart pub global deactivate flutter_distributor >/dev/null 2>&1
+      dart pub global activate flutter_distributor >/dev/null 2>&1 ) \
+      || warn "flutter_distributor 重新激活失败，deb 里的 desktop 文件名可能不对"
+  fi
+}
+
 pack_linux() {
   local bundle="$APP_DIR/build/linux/x64/release/bundle"
   [ -d "$bundle" ] || { err "没有 Linux bundle"; return 1; }
@@ -589,6 +635,7 @@ pack_linux() {
   if need_cmd dart; then
     info "打包 deb（flutter_distributor）..."
     if command -v flutter_distributor >/dev/null 2>&1; then
+      patch_deb_desktop_entry
       ( cd "$APP_DIR" && flutter_distributor package --platform linux --targets deb ) >/dev/null 2>&1 \
         && find "$APP_DIR/dist" -name "*.deb" -exec cp {} "$DIST_DIR/linux/" \; 2>/dev/null \
         || warn "deb 打包失败"
