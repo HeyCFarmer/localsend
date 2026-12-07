@@ -21,7 +21,11 @@ dependencies:
   # different library: offered as an alternative, apt picks it on systems
   # without Ayatana and the app fails to start.
   - libayatana-appindicator3-1
-  - libayatana-ido3-0.4-0
+  # The ido3 library carries different package names depending on the
+  # release: Ubuntu 22.04 and newer call it libayatana-ido3-0.4-0, while
+  # 20.04 ships the same library as libayatana-indicator3-7. Naming only
+  # the newer one makes the package uninstallable on 20.04.
+  - libayatana-ido3-0.4-0 | libayatana-indicator3-7
   - libegl1
   - libgles2
   - xdg-user-dirs

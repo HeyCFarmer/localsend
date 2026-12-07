@@ -35,6 +35,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 APP_DIR="$REPO_ROOT/app"
 DIST_DIR="$REPO_ROOT/dist"
+# deb 的依赖配置（打包时会临时改写，打完还原）
+DEB_CONFIG_YAML="$APP_DIR/linux/packaging/deb/make_config.yaml"
 
 TARGETS="android,macos,linux,windows"
 DO_FOSS=0
@@ -658,6 +660,49 @@ patch_deb_desktop_entry() {
   fi
 }
 
+# deb 里写的 libc6 版本要求必须跟产物一致。
+#
+# 仓库的 app/linux/packaging/deb/make_config.yaml 里写死的是上游构建机
+# （Ubuntu 22.04，glibc 2.35）的版本，在更老的发行版上构建时，这个要求
+# 要么装不上（>= 2.34 但机器是 2.31），要么反过来声明太松、装上了却跑不起来。
+# 这里按产物里真正引用到的最高 GLIBC_x.y 重算，打完包再把配置还原。
+max_glibc_of_bundle() {
+  local bundle="$1" f
+  [ -d "$bundle" ] || return 1
+  need_cmd objdump || return 1
+  for f in "$bundle/localsend_app" "$bundle"/lib/*.so; do
+    [ -e "$f" ] || continue
+    objdump -T "$f" 2>/dev/null | grep -oE 'GLIBC_[0-9]+\.[0-9]+'
+  done | sort -Vu | tail -1
+}
+
+deb_config_patch_glibc() {
+  local bundle="$1" req
+  [ -f "$DEB_CONFIG_YAML" ] || return 0
+  req="$(max_glibc_of_bundle "$bundle" | sed 's/^GLIBC_//')"
+  if [ -z "$req" ]; then
+    warn "算不出产物的 glibc 要求（缺 objdump？），保留 make_config.yaml 里的原值"
+    return 0
+  fi
+  info "deb 的 libc6 依赖按产物重算为 >= $req"
+  cp "$DEB_CONFIG_YAML" "$DEB_CONFIG_YAML.orig" 2>/dev/null || return 0
+  # 整段替换（含括号），写漏右括号会让 dpkg 报 "版本号含有 ' '"
+  sed -i.bak "s|libc6 (>= [0-9.]*)|libc6 (>= $req)|" "$DEB_CONFIG_YAML" \
+    && rm -f "$DEB_CONFIG_YAML.bak" \
+    || warn "改写 make_config.yaml 失败"
+  # 自检：改完必须还是一条完整的依赖
+  if ! grep -qE "libc6 \(>= [0-9]+\.[0-9]+\)" "$DEB_CONFIG_YAML"; then
+    warn "改写后的 libc6 依赖不完整：$(grep -n 'libc6' "$DEB_CONFIG_YAML" | head -1)"
+  fi
+}
+
+deb_config_restore() {
+  [ -n "${DEB_CONFIG_YAML:-}" ] || return 0
+  if [ -f "$DEB_CONFIG_YAML.orig" ]; then
+    mv -f "$DEB_CONFIG_YAML.orig" "$DEB_CONFIG_YAML"
+  fi
+}
+
 pack_linux() {
   local bundle="$APP_DIR/build/linux/x64/release/bundle"
   [ -d "$bundle" ] || { err "没有 Linux bundle"; return 1; }
@@ -671,9 +716,18 @@ pack_linux() {
     info "打包 deb（flutter_distributor）..."
     if command -v flutter_distributor >/dev/null 2>&1; then
       patch_deb_desktop_entry
-      ( cd "$APP_DIR" && flutter_distributor package --platform linux --targets deb ) >/dev/null 2>&1 \
-        && find "$APP_DIR/dist" -name "*.deb" -exec cp {} "$DIST_DIR/linux/" \; 2>/dev/null \
-        || warn "deb 打包失败"
+      deb_config_patch_glibc "$bundle"
+      local deb_log rc=0
+      deb_log="$(mktemp)"
+      ( cd "$APP_DIR" && flutter_distributor package --platform linux --targets deb ) >"$deb_log" 2>&1 || rc=1
+      if [ "$rc" = "0" ]; then
+        find "$APP_DIR/dist" -name "*.deb" -exec cp {} "$DIST_DIR/linux/" \; 2>/dev/null
+      else
+        warn "deb 打包失败，最后 20 行日志："
+        tail -20 "$deb_log" >&2
+      fi
+      rm -f "$deb_log"
+      deb_config_restore
     else
       warn "没装 flutter_distributor，跳过 deb。安装：dart pub global activate flutter_distributor"
     fi
@@ -857,6 +911,7 @@ FOSS_APPLIED=0
 cleanup() {
   macos_restore_signing
   macos_restore_packageresolved
+  deb_config_restore
   if [ "$FOSS_APPLIED" = "1" ]; then
     info "还原 FOSS 裁剪..."
     ( cd "$REPO_ROOT" && git checkout -- \
