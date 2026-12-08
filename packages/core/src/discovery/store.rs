@@ -205,10 +205,14 @@ impl StatefulDevice {
         let mut channels: Vec<_> = self.channels.iter().collect();
         channels.sort_by_key(|(channel, state)| {
             std::cmp::Reverse((
-                // A channel that proves the peer's identity outranks one that
-                // does not: an unauthenticated observation must never become
-                // the address the application transfers files to.
-                u8::from(!channel.authenticates()),
+                // A channel that proves the peer's identity comes first: an
+                // unauthenticated observation must never become the address
+                // the application transfers files to, not even when the
+                // unauthenticated address happens to be the reachable one.
+                //
+                // The tuple is reversed, so the higher value has to be the
+                // preferred one.
+                u8::from(channel.authenticates()),
                 state.outbound.rank(),
                 channel.address_preference(),
                 self.last_confirmed(channel),
@@ -608,6 +612,16 @@ mod tests {
         })
     }
 
+    /// A channel that does not prove the peer's identity: the address was
+    /// only claimed, not verified with a client certificate.
+    fn http_channel(host: &str, port: u16) -> DeviceChannel {
+        DeviceChannel::Http(HttpChannel {
+            host: host.to_string(),
+            port,
+            protocol: ProtocolType::Http,
+        })
+    }
+
     fn device(fingerprint: &str, host: &str) -> DiscoveredDevice {
         DiscoveredDevice {
             alias: format!("Alias of {fingerprint}"),
@@ -674,6 +688,27 @@ mod tests {
     /// happened on.
     fn log_marker(log: &DeviceLog) -> &str {
         channel_host(log.event.confirmed_channel().unwrap())
+    }
+
+    /// A channel that proves the peer's identity has to be preferred over one
+    /// that does not: a file must never be transferred to an address that was
+    /// merely claimed.
+    #[test]
+    fn test_an_authenticating_channel_is_preferred_over_an_unauthenticated_one() {
+        let store = DeviceStore::new();
+
+        // The proven channel is only seen inbound, so the device is not
+        // verified yet and the store keeps the unauthenticated channel.
+        reached_by(&store, device("a", "192.168.0.10"));
+
+        // The unauthenticated address is the reachable one, so only the
+        // identity can decide the order.
+        let mut unauthenticated = device("a", "10.0.0.10");
+        unauthenticated.channel = http_channel("10.0.0.10", 53317);
+        reach(&store, unauthenticated);
+
+        let known = store.by_fingerprint("a").unwrap();
+        assert_eq!(ranked_hosts(&known), ["192.168.0.10", "10.0.0.10"]);
     }
 
     #[test]
